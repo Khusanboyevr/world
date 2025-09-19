@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>World Map Interactive</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css" />
+<style>
+html, body {
+  margin:0; padding:0; height:100%; overflow:hidden; font-family:Arial,sans-serif;
+}
+#map { width:100%; height:100%; }
+
+path { fill:#a0c4ff; stroke:#fff; stroke-width:0.5; cursor:pointer; transition:fill 0.3s; }
+path:hover { fill:#ff9e00; }
+
+/* Sidebar */
+#sidebar {
+  position:absolute; top:-350px; left:20px;
+  width:320px; background:rgba(0,0,0,0.85); color:#fff;
+  padding:15px; border-radius:12px; box-shadow:0 0 15px rgba(0,0,0,0.6);
+  z-index:1000; max-height:90vh; overflow-y:auto; transition: top 0.5s;
+}
+#sidebar.active { top:20px; }
+
+#controls { position:absolute; top:10px; right:20px; z-index:1100; display:flex; gap:10px; }
+select, button { padding:6px 10px; border-radius:6px; border:none; font-size:14px; cursor:pointer; }
+#toggleBtn { position:absolute; top:10px; left:20px; z-index:1100; background:#ffcc00; color:#000; font-weight:bold; }
+
+#search { width:100%; padding:10px; border:none; border-radius:8px; margin-bottom:15px; font-size:16px; }
+.flag { width:100%; border-radius:8px; margin-bottom:10px; }
+h2 { margin:10px 0; }
+p { margin:5px 0; line-height:1.5; }
+.country-label { color:#aaa; font-size:10px; font-weight:bold; text-shadow:1px 1px 2px #000; pointer-events:none; }
+
+/* Light Theme */
+body.light #sidebar { background: rgba(255,255,255,0.9); color:#000; }
+body.light #toggleBtn { background:#333; color:#fff; }
+body.light .country-label { color:#444; text-shadow:1px 1px 2px #fff; }
+
+/* Zoom control bottom-left */
+.leaflet-control-zoom { bottom:10px !important; top:auto !important; left:10px !important; }
+</style>
+</head>
+<body class="dark">
+<div id="map"></div>
+
+<!-- Controls -->
+<div id="controls">
+  <select id="langSelect">
+    <option value="en">English</option>
+    <option value="uz">O‘zbekcha</option>
+  </select>
+  <button id="themeBtn">🌙</button>
+</div>
+<button id="toggleBtn">☰</button>
+
+<!-- Sidebar -->
+<div id="sidebar">
+  <input type="text" id="search" placeholder="Davlatni qidiring...">
+  <div id="country-info">
+    <h2>Davlat haqida</h2>
+    <p>Qidiruvdan foydalaning yoki xaritadan tanlang.</p>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+<script>
+let currentLang="en", theme="dark", highlighted, geoLayer;
+
+// Xarita: faqat zoom, drag o'chirilgan
+let map = L.map('map', {
+  center: [20,0],
+  zoom: 2,
+  minZoom: 2,
+  maxZoom: 8,
+  dragging: false,
+  scrollWheelZoom: true,
+  doubleClickZoom: false,
+  boxZoom: false,
+  keyboard: false
+});
+
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:8, minZoom:2}).addTo(map);
+
+// GeoJSON
+fetch("https://raw.githubusercontent.com/johan/world.geo.json/master/countries.geo.json")
+  .then(res=>res.json())
+  .then(data=>{
+    geoLayer = L.geoJSON(data,{
+      style:{color:"#666", weight:1, fillColor:"#2a9d8f", fillOpacity:0.6},
+      onEachFeature:(feature,layer)=>{
+        layer.bindTooltip(feature.properties.name,{permanent:true,direction:"center",className:"country-label"});
+        layer.on('click',()=>{
+          highlightCountry(layer);
+          showCountryInfo(feature.properties.name);
+          // map.fitBounds(layer.getBounds());  // Xarita siljimasligi uchun o'chirildi
+          openSidebar();
+        });
+      }
+    }).addTo(map);
+    updateLabels();
+    map.on("zoomend", updateLabels);
+  });
+
+// Highlight
+function highlightCountry(layer){
+  if(highlighted) geoLayer.resetStyle(highlighted);
+  highlighted = layer;
+  layer.setStyle({color:"yellow", weight:3, fillColor:"#e63946", fillOpacity:0.8});
+}
+
+// Show country info
+async function showCountryInfo(name){
+  const infoBox=document.getElementById("country-info");
+  infoBox.innerHTML="<p>Yuklanmoqda...</p>";
+  try{
+    let res=await fetch(`https://restcountries.com/v3.1/name/${name}?fullText=true`);
+    let data=await res.json();
+    let country=data[0];
+    let wiki=await fetch(`https://${currentLang}.wikipedia.org/api/rest_v1/page/summary/${country.name.common}`);
+    let wikiData=await wiki.json();
+    infoBox.innerHTML=`
+      <img src="${country.flags.png}" class="flag" alt="Flag">
+      <h2>${country.name.common}</h2>
+      <p><b>Poytaxt:</b> ${country.capital?country.capital[0]:"Mavjud emas"}</p>
+      <p><b>Aholi:</b> ${country.population.toLocaleString()}</p>
+      <p><b>Region:</b> ${country.region}</p>
+      <p><b>Millati:</b> ${country.demonyms?.eng?.m||"Noma'lum"}</p>
+      <hr>
+      <p>${wikiData.extract||"Wikipedia ma'lumotlari topilmadi."}</p>
+    `;
+  }catch(e){ infoBox.innerHTML="<p>Davlat topilmadi.</p>"; }
+}
+
+// Qidiruv
+document.getElementById("search").addEventListener("keypress",async function(e){
+  if(e.key==="Enter"){
+    let name=e.target.value.trim();
+    if(name){
+      let res=await fetch(`https://restcountries.com/v3.1/name/${name}`);
+      let data=await res.json();
+      if(data[0]){
+        let country=data[0]; 
+        showCountryInfo(name);
+        map.setZoom(5);  // faqat zoom qilinadi, xarita markazi o‘zgarmaydi
+        openSidebar();
+        geoLayer.eachLayer(layer=>{
+          if(layer.feature.properties.name.toLowerCase()===country.name.common.toLowerCase())
+            highlightCountry(layer);
+        });
+      }
+    }
+  }
+});
+
+// Zoom labels
+function updateLabels(){
+  let zoom=map.getZoom();
+  geoLayer.eachLayer(layer=>{
+    let label=layer.getTooltip();
+    if(label&&label._container){
+      if(zoom<4) label._container.style.display="none";
+      else { label._container.style.display="block"; label._container.style.fontSize=(zoom*2)+"px"; }
+    }
+  });
+}
+
+// Sidebar
+function openSidebar(){ document.getElementById("sidebar").classList.add("active"); }
+function closeSidebar(){
+  const sb=document.getElementById("sidebar");
+  sb.classList.remove("active");
+  sb.querySelector("#country-info").innerHTML="<h2>Davlat haqida</h2><p>Qidiruvdan foydalaning yoki xaritadan tanlang.</p>";
+  sb.querySelector("#search").value="";
+}
+document.getElementById("toggleBtn").addEventListener("click",()=>{ 
+  const sb=document.getElementById("sidebar");
+  if(sb.classList.contains("active")) closeSidebar();
+  else openSidebar();
+});
+
+// Language
+document.getElementById("langSelect").addEventListener("change",(e)=>{ currentLang=e.target.value; });
+
+// Theme
+document.getElementById("themeBtn").addEventListener("click",()=>{
+  if(theme==="dark"){
+    document.body.classList.add("light"); document.body.classList.remove("dark");
+    theme="light"; document.getElementById("themeBtn").innerText="🌞";
+  }
+  else{
+    document.body.classList.add("dark"); document.body.classList.remove("light");
+    theme="dark"; document.getElementById("themeBtn").innerText="🌙";
+  }
+});
+</script>
+</body>
+</html>
